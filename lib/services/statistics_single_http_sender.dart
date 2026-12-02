@@ -5,7 +5,7 @@ import 'dart:io';
 import '../database/db_helper.dart';
 
 /// Independent Statistics Library sender. No credentials are stored in SQLite.
-/// Not yet wired into the scoring lifecycle or Dashboard synchronization.
+/// Publication is independent of Dashboard synchronization.
 class StatisticsSingleHttpSender {
   StatisticsSingleHttpSender({
     DbHelper? database,
@@ -56,12 +56,36 @@ class StatisticsSingleHttpSender {
               event['eventType'] != 'SINGLE_PUBLISH') {
             continue;
           }
+          final game = event['game'] as Map;
+          final players = game['players'];
+
+          if (players is! List || players.length != 2) {
+            continue;
+          }
+
+          final enriched = players.every((player) {
+            if (player is! Map) return false;
+
+            final stats = player['statistics'];
+
+            if (stats is! Map) return false;
+
+            return stats['first9Scored'] is int &&
+                stats['first9Darts'] is int &&
+                stats['sixties'] is int &&
+                stats['checkoutSuccesses'] is int &&
+                stats.containsKey('checkoutDarts');
+          });
+
+          if (!enriched) continue;
+
           final client = _clientFactory();
           try {
             client.connectionTimeout = const Duration(seconds: 5);
             final request = await client
                 .postUrl(endpoint!)
                 .timeout(const Duration(seconds: 8));
+            request.followRedirects = false;
             request.headers.contentType = ContentType.json;
             request.headers.set(
               HttpHeaders.authorizationHeader,
@@ -75,8 +99,9 @@ class StatisticsSingleHttpSender {
                 .bind(response)
                 .join()
                 .timeout(const Duration(seconds: 12));
-            if (response.statusCode != 200 && response.statusCode != 201)
+            if (response.statusCode != 200 && response.statusCode != 201) {
               continue;
+            }
             final ack = jsonDecode(body);
             if (ack is! Map ||
                 ![

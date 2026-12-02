@@ -1,3 +1,5 @@
+import '../models/dart_throw.dart';
+import 'statistics_single_enrichment.dart';
 import 'competition_single_result_contract.dart';
 import 'competition_statistics_policy.dart';
 
@@ -14,6 +16,8 @@ abstract final class CompetitionSinglePublishMapper {
     required String? awayBondNumber,
     required bool officialMatchVerified,
     int revision = 1,
+    List<DartThrow>? homeThrows,
+    List<DartThrow>? awayThrows,
   }) {
     if (!officialMatchVerified ||
         !CompetitionStatisticsPolicy.eligibleForStatisticsPublication(
@@ -45,7 +49,14 @@ abstract final class CompetitionSinglePublishMapper {
       return null;
     }
 
-    Map<String, dynamic> playerStats(Map<String, dynamic> source) {
+    if ((homeThrows == null) != (awayThrows == null)) {
+      throw StateError('Incomplete single enrichment source');
+    }
+
+    Map<String, dynamic> playerStats(
+      Map<String, dynamic> source,
+      List<DartThrow>? throws,
+    ) {
       final mapped = <String, dynamic>{};
       for (final field in [
         'visits',
@@ -69,6 +80,14 @@ abstract final class CompetitionSinglePublishMapper {
       mapped['average3Dart'] = average.toDouble();
       // firstNineAverage is optional in the server contract. Dart Score's
       // persisted result does not currently include a first-nine average.
+      if (throws != null) {
+        mapped.addAll(
+          StatisticsSingleEnrichment.calculate(
+            throws: throws,
+            original: mapped,
+          ),
+        );
+      }
       return mapped;
     }
 
@@ -91,12 +110,12 @@ abstract final class CompetitionSinglePublishMapper {
           {
             'playerId': completedResult['homePlayerId'],
             'bondNumber': homeBond,
-            'statistics': playerStats(home),
+            'statistics': playerStats(home, homeThrows),
           },
           {
             'playerId': completedResult['awayPlayerId'],
             'bondNumber': awayBond,
-            'statistics': playerStats(away),
+            'statistics': playerStats(away, awayThrows),
           },
         ],
       },

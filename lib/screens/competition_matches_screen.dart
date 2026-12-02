@@ -8,6 +8,9 @@ import '../database/db_helper.dart';
 import '../services/competition_single_result_contract.dart';
 
 import '../services/competition_match_catalog.dart';
+import '../services/competition_statistics_policy.dart';
+import '../services/statistics_single_publish_service.dart';
+import '../services/competition_dummy_identity.dart';
 import '../services/b74_doubles_session.dart';
 import '../services/competition_sync_contract.dart';
 import '../services/competition_result_sync_service.dart';
@@ -114,8 +117,9 @@ class _CompetitionMatchesScreenState extends State<CompetitionMatchesScreen> {
                               busy = true;
                               try {
                                 await B74LiveTv.instance.connect(qr);
-                                if (dialogContext.mounted)
+                                if (dialogContext.mounted) {
                                   Navigator.pop(dialogContext);
+                                }
                               } catch (e) {
                                 busy = false;
                                 if (dialogContext.mounted) {
@@ -145,12 +149,8 @@ class _CompetitionMatchesScreenState extends State<CompetitionMatchesScreen> {
               ? 'Online Live uitschakelen'
               : 'Online Live inschakelen',
           icon: Icon(
-            B74OnlineLive.instance.enabled
-                ? Icons.cloud
-                : Icons.cloud_outlined,
-            color: B74OnlineLive.instance.enabled
-                ? Colors.green
-                : null,
+            B74OnlineLive.instance.enabled ? Icons.cloud : Icons.cloud_outlined,
+            color: B74OnlineLive.instance.enabled ? Colors.green : null,
           ),
           onPressed: () async {
             final online = B74OnlineLive.instance;
@@ -182,7 +182,9 @@ class _CompetitionMatchesScreenState extends State<CompetitionMatchesScreen> {
                         ),
                         TextButton(
                           onPressed: () => Navigator.pop(
-                            dialogContext, controller.text.trim()),
+                            dialogContext,
+                            controller.text.trim(),
+                          ),
                           child: const Text('Activeren'),
                         ),
                       ],
@@ -204,6 +206,100 @@ class _CompetitionMatchesScreenState extends State<CompetitionMatchesScreen> {
               }
             }
             if (mounted) setState(() {});
+          },
+        ),
+        IconButton(
+          tooltip: 'Statistics Library configureren',
+          icon: const Icon(Icons.bar_chart),
+          onPressed: () async {
+            final service = statisticsSinglePublishService;
+
+            try {
+              final configured = await service.hasToken();
+
+              if (!context.mounted) return;
+
+              if (configured) {
+                final remove = await showDialog<bool>(
+                  context: context,
+                  builder: (dialogContext) => AlertDialog(
+                    title: const Text('Statistics Library'),
+                    content: const Text(
+                      'Er is een activatiecode opgeslagen. '
+                      'Wil je deze verwijderen?',
+                    ),
+                    actions: [
+                      TextButton(
+                        onPressed: () => Navigator.pop(dialogContext, false),
+                        child: const Text('Behouden'),
+                      ),
+                      TextButton(
+                        onPressed: () => Navigator.pop(dialogContext, true),
+                        child: const Text('Verwijderen'),
+                      ),
+                    ],
+                  ),
+                );
+
+                if (remove == true) {
+                  await service.clearToken();
+                }
+              } else {
+                final controller = TextEditingController();
+                String? code;
+
+                try {
+                  code = await showDialog<String>(
+                    context: context,
+                    builder: (dialogContext) => AlertDialog(
+                      title: const Text('Statistics Library'),
+                      content: TextField(
+                        controller: controller,
+                        obscureText: true,
+                        autocorrect: false,
+                        enableSuggestions: false,
+                        decoration: const InputDecoration(
+                          labelText: 'Activatiecode',
+                        ),
+                      ),
+                      actions: [
+                        TextButton(
+                          onPressed: () => Navigator.pop(dialogContext),
+                          child: const Text('Annuleren'),
+                        ),
+                        TextButton(
+                          onPressed: () => Navigator.pop(
+                            dialogContext,
+                            controller.text.trim(),
+                          ),
+                          child: const Text('Opslaan'),
+                        ),
+                      ],
+                    ),
+                  );
+                } finally {
+                  controller.dispose();
+                }
+
+                if (code == null || code.isEmpty) return;
+
+                await service.configure(code);
+              }
+
+              if (context.mounted) {
+                setState(() {});
+              }
+            } catch (_) {
+              if (context.mounted) {
+                ScaffoldMessenger.of(context).showSnackBar(
+                  const SnackBar(
+                    content: Text(
+                      'Statistics Library-configuratie niet gewijzigd.',
+                    ),
+                  ),
+                );
+              }
+            }
           },
         ),
         IconButton(
@@ -382,21 +478,22 @@ class _CompetitionMatchesScreenState extends State<CompetitionMatchesScreen> {
                             .competitionDoublesResult(item.gameId);
                         if (!context.mounted) return;
                         if (row?['status'] != 'archived') {
-                          final reason = competitionResultSync.teamError(item.gameId)
-                              ?? competitionResultSync.generalError
-                              ?? 'Nog niet bevestigd door Dashboard. Controleer de verbinding en probeer opnieuw.';
+                          final reason =
+                              competitionResultSync.teamError(item.gameId) ??
+                              competitionResultSync.generalError ??
+                              'Nog niet bevestigd door Dashboard. Controleer de verbinding en probeer opnieuw.';
                           ScaffoldMessenger.of(context).showSnackBar(
-                            SnackBar(content: Text('Koppel/biergame synchronisatie: $reason')),
+                            SnackBar(
+                              content: Text(
+                                'Koppel/biergame synchronisatie: $reason',
+                              ),
+                            ),
                           );
                         }
                         (context as Element).markNeedsBuild();
                       },
                     )
-                  : Icon(
-                      finished
-                          ? Icons.cloud_done
-                          : Icons.chevron_right,
-                    ),
+                  : Icon(finished ? Icons.cloud_done : Icons.chevron_right),
               onTap: archived
                   ? null
                   : () async {
@@ -406,8 +503,9 @@ class _CompetitionMatchesScreenState extends State<CompetitionMatchesScreen> {
                           builder: (_) => CompetitionDoublesScreen(match: item),
                         ),
                       );
-                      if (context.mounted)
+                      if (context.mounted) {
                         (context as Element).markNeedsBuild();
+                      }
                     },
             ),
           );
@@ -463,21 +561,22 @@ class _CompetitionMatchesScreenState extends State<CompetitionMatchesScreen> {
                             .competitionDoublesResult(item.gameId);
                         if (!context.mounted) return;
                         if (row?['status'] != 'archived') {
-                          final reason = competitionResultSync.teamError(item.gameId)
-                              ?? competitionResultSync.generalError
-                              ?? 'Nog niet bevestigd door Dashboard. Controleer de verbinding en probeer opnieuw.';
+                          final reason =
+                              competitionResultSync.teamError(item.gameId) ??
+                              competitionResultSync.generalError ??
+                              'Nog niet bevestigd door Dashboard. Controleer de verbinding en probeer opnieuw.';
                           ScaffoldMessenger.of(context).showSnackBar(
-                            SnackBar(content: Text('Koppel/biergame synchronisatie: $reason')),
+                            SnackBar(
+                              content: Text(
+                                'Koppel/biergame synchronisatie: $reason',
+                              ),
+                            ),
                           );
                         }
                         (context as Element).markNeedsBuild();
                       },
                     )
-                  : Icon(
-                      finished
-                          ? Icons.cloud_done
-                          : Icons.chevron_right,
-                    ),
+                  : Icon(finished ? Icons.cloud_done : Icons.chevron_right),
               onTap: archived
                   ? null
                   : () async {
@@ -567,12 +666,35 @@ class _MatchCard extends StatelessWidget {
                       '${finished ? '\nWinnaar: $winner  •  ${archived ? 'Gesynchroniseerd' : 'Wacht op synchronisatie'}' : ''}',
                     ),
                     isThreeLine: true,
-                    trailing: Icon(
-                      finished
-                          ? (archived
-                                ? Icons.cloud_done
-                                : Icons.cloud_upload_outlined)
-                          : Icons.chevron_right,
+                    trailing: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Icon(
+                          finished
+                              ? (archived
+                                    ? Icons.cloud_done
+                                    : Icons.cloud_upload_outlined)
+                              : Icons.chevron_right,
+                        ),
+                        if (CompetitionStatisticsPolicy.eligibleForStatisticsPublication(
+                              match.division,
+                            ) &&
+                            !CompetitionDummyIdentity.isDummyBond(
+                              single.homeBond,
+                            ) &&
+                            !CompetitionDummyIdentity.isDummyBond(
+                              single.awayBond,
+                            ) &&
+                            (match.matchType == 'regular' ||
+                                match.matchType == 'cup')) ...[
+                          const SizedBox(width: 8),
+                          _StatisticsStatusIcon(
+                            matchId: match.id,
+                            slot: single.slot,
+                            finished: finished,
+                          ),
+                        ],
+                      ],
                     ),
                     onTap: archived
                         ? null
@@ -680,6 +802,87 @@ class _CompetitionGroupCard extends StatelessWidget {
           ],
         ],
       ),
+    );
+  }
+}
+
+class _StatisticsStatusIcon extends StatelessWidget {
+  const _StatisticsStatusIcon({
+    required this.matchId,
+    required this.slot,
+    required this.finished,
+  });
+
+  final String matchId;
+  final int slot;
+  final bool finished;
+
+  Future<List<Map<String, Object?>>> _load() async {
+    final database = await DbHelper.instance.db;
+
+    return database.query(
+      'statistics_single_outbox',
+      columns: ['status', 'acknowledged_at'],
+      where: 'match_id = ? AND slot = ?',
+      whereArgs: [matchId, slot],
+      limit: 1,
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return FutureBuilder<List<Map<String, Object?>>>(
+      future: _load(),
+      builder: (context, snapshot) {
+        final rows = snapshot.data;
+        final row = rows != null && rows.isNotEmpty ? rows.single : null;
+
+        final acknowledged =
+            !snapshot.hasError &&
+            finished &&
+            row?['status'] == 'acknowledged' &&
+            row?['acknowledged_at'] != null;
+
+        final pending = finished && !acknowledged;
+
+        final color = acknowledged
+            ? Colors.green
+            : pending
+            ? Colors.orange
+            : Colors.grey;
+
+        final label = snapshot.hasError
+            ? 'Statistiekstatus laden mislukt'
+            : acknowledged
+            ? 'Statistieken gepubliceerd en bevestigd'
+            : pending
+            ? 'Statistieken wachten op bevestiging'
+            : 'Nog geen afgeronde Single';
+
+        return Tooltip(
+          message: label,
+          child: SizedBox(
+            width: 30,
+            height: 28,
+            child: Stack(
+              alignment: Alignment.center,
+              children: [
+                Icon(Icons.bar_chart, color: color, size: 23),
+                if (acknowledged)
+                  const Positioned(
+                    right: 0,
+                    bottom: 0,
+                    child: Icon(
+                      Icons.check_circle,
+                      color: Colors.green,
+                      size: 13,
+                    ),
+                  ),
+              ],
+            ),
+          ),
+        );
+      },
     );
   }
 }
