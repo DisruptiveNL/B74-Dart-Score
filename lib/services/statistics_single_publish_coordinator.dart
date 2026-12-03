@@ -190,6 +190,7 @@ class StatisticsSinglePublishCoordinator {
               revision: 1,
               homeThrows: homeThrows,
               awayThrows: awayThrows,
+              orderedThrows: throws,
             );
             if (mapped == null) continue;
             // The mapper creates a JSON-compatible object; encode it exactly

@@ -1,5 +1,6 @@
 import '../models/dart_throw.dart';
 import 'statistics_single_enrichment.dart';
+import 'statistics_single_leg_details.dart';
 import 'competition_single_result_contract.dart';
 import 'competition_statistics_policy.dart';
 
@@ -18,6 +19,7 @@ abstract final class CompetitionSinglePublishMapper {
     int revision = 1,
     List<DartThrow>? homeThrows,
     List<DartThrow>? awayThrows,
+    List<DartThrow>? orderedThrows,
   }) {
     if (!officialMatchVerified ||
         !CompetitionStatisticsPolicy.eligibleForStatisticsPublication(
@@ -91,6 +93,55 @@ abstract final class CompetitionSinglePublishMapper {
       return mapped;
     }
 
+    final gameResult = <String, dynamic>{'status': 'completed'};
+
+    if (orderedThrows != null &&
+        homeThrows != null &&
+        awayThrows != null &&
+        homeThrows.isNotEmpty &&
+        awayThrows.isNotEmpty) {
+      final homeId = homeThrows.first.playerId;
+      final awayId = awayThrows.first.playerId;
+
+      final orderedHome = orderedThrows
+          .where((t) => t.playerId == homeId)
+          .toList();
+
+      final orderedAway = orderedThrows
+          .where((t) => t.playerId == awayId)
+          .toList();
+
+      bool sameVisits(List<DartThrow> a, List<DartThrow> b) {
+        if (a.length != b.length) return false;
+
+        for (var i = 0; i < a.length; i++) {
+          if (!identical(a[i], b[i])) return false;
+        }
+
+        return true;
+      }
+
+      if (sameVisits(orderedHome, homeThrows) &&
+          sameVisits(orderedAway, awayThrows)) {
+        final homeLegs = completedResult['homeLegs'] as int;
+        final awayLegs = completedResult['awayLegs'] as int;
+
+        final legs = StatisticsSingleLegDetails.calculate(
+          throws: orderedThrows,
+          homePlayerId: homeId,
+          awayPlayerId: awayId,
+          homeLegs: homeLegs,
+          awayLegs: awayLegs,
+        );
+
+        if (legs != null) {
+          gameResult['homeLegs'] = homeLegs;
+          gameResult['awayLegs'] = awayLegs;
+          gameResult['legs'] = legs;
+        }
+      }
+    }
+
     final matchId = completedResult['matchId'] as String;
     final slot = completedResult['slot'] as int;
     return {
@@ -105,7 +156,7 @@ abstract final class CompetitionSinglePublishMapper {
       'game': {
         'kind': 'single501',
         'slot': slot,
-        'result': {'status': 'completed'},
+        'result': gameResult,
         'players': [
           {
             'playerId': completedResult['homePlayerId'],

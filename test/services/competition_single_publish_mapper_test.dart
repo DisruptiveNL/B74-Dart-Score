@@ -37,6 +37,7 @@ void main() {
     Map<String, dynamic>? source,
     List<DartThrow>? homeThrows,
     List<DartThrow>? awayThrows,
+    List<DartThrow>? orderedThrows,
   }) => CompetitionSinglePublishMapper.map(
     completedResult: source ?? result(),
     division: division,
@@ -46,6 +47,7 @@ void main() {
     officialMatchVerified: verified,
     homeThrows: homeThrows,
     awayThrows: awayThrows,
+    orderedThrows: orderedThrows,
   );
 
   test('maps real completed single with stable event identity', () {
@@ -238,5 +240,153 @@ void main() {
       ),
       isNull,
     );
+  });
+
+  List<DartThrow> completeSingle() {
+    final ordered = <DartThrow>[];
+
+    void add(
+      int leg,
+      int player,
+      int before,
+      int score, {
+      int darts = 3,
+      int attempts = 0,
+    }) {
+      ordered.add(
+        DartThrow(
+          gameId: 1,
+          playerId: player,
+          score: score,
+          dartsUsed: darts,
+          leg: leg,
+          set: 1,
+          remainingBefore: before,
+          thrownAt: DateTime.utc(
+            2026,
+            12,
+            3,
+          ).add(Duration(seconds: ordered.length)),
+          actualCheckoutDarts: attempts,
+        ),
+      );
+    }
+
+    for (var leg = 1; leg <= 3; leg++) {
+      final winner = leg == 2 ? 2 : 1;
+      final loser = winner == 1 ? 2 : 1;
+
+      add(leg, winner, 501, 180);
+      add(leg, loser, 501, 100);
+
+      add(leg, winner, 321, 180);
+      add(leg, loser, 401, 100);
+
+      add(leg, winner, 141, 101);
+      add(leg, loser, 301, 100);
+
+      add(leg, winner, 40, 40, darts: 1, attempts: 1);
+    }
+
+    return ordered;
+  }
+
+  Map<String, dynamic> sourceStats(List<DartThrow> visits) {
+    final darts = visits.fold<int>(0, (sum, v) => sum + v.dartsUsed);
+
+    final scored = visits.fold<int>(0, (sum, v) => sum + v.score);
+
+    return {
+      'visits': visits.length,
+      'darts': darts,
+      'scored': scored,
+      'average3Dart': scored * 3 / darts,
+      'highestVisit': visits
+          .map((v) => v.score)
+          .reduce((a, b) => a > b ? a : b),
+      'hundreds': visits.where((v) => v.score >= 100 && v.score < 140).length,
+      'oneForties': visits.where((v) => v.score >= 140 && v.score < 180).length,
+      'oneEighties': visits.where((v) => v.score == 180).length,
+    };
+  }
+
+  Map<String, dynamic> mapComplete({
+    bool invalidOrder = false,
+    bool includeDetails = true,
+  }) {
+    final ordered = completeSingle();
+
+    final home = ordered.where((v) => v.playerId == 1).toList();
+
+    final away = ordered.where((v) => v.playerId == 2).toList();
+
+    final source = result()
+      ..['homeLegs'] = 2
+      ..['awayLegs'] = 1
+      ..['statistics'] = {'home': sourceStats(home), 'away': sourceStats(away)};
+
+    if (invalidOrder) {
+      final first = ordered[0];
+      ordered[0] = ordered[2];
+      ordered[2] = first;
+    }
+
+    return map(
+      source: source,
+      homeThrows: home,
+      awayThrows: away,
+      orderedThrows: includeDetails ? ordered : null,
+    )!;
+  }
+
+  test('MAP-LEG-01: publishes complete official leg details', () {
+    final payload = mapComplete();
+    final game = payload['game'];
+    final details = game['result'];
+
+    expect(payload['schemaVersion'], 1);
+    expect(payload['eventId'], 'match-1:single:2:revision:1');
+    expect(payload['officialMatch'], isTrue);
+
+    expect(details['status'], 'completed');
+    expect(details['homeLegs'], 2);
+    expect(details['awayLegs'], 1);
+
+    final legs = details['legs'] as List;
+
+    expect(legs.length, 3);
+    expect(legs.map((leg) => leg['winner']), ['home', 'away', 'home']);
+
+    for (final leg in legs) {
+      expect(leg['visits'], hasLength(7));
+      expect(leg['visits'].last['remainingAfter'], 0);
+    }
+
+    final home = game['players'][0]['statistics'];
+    final away = game['players'][1]['statistics'];
+
+    expect(home['checkoutSuccesses'], 2);
+    expect(home['checkoutDarts'], 2);
+
+    expect(away['checkoutSuccesses'], 1);
+    expect(away['checkoutDarts'], 1);
+
+    expect(mapComplete(), payload);
+  });
+
+  test('MAP-LEG-02: invalid leg order preserves publication', () {
+    final payload = mapComplete(invalidOrder: true);
+    final original = mapComplete(includeDetails: false);
+
+    expect(payload, original);
+    expect(payload['game']['result'], {'status': 'completed'});
+  });
+
+  test('MAP-LEG-03: historical publication remains compatible', () {
+    final payload = map()!;
+
+    expect(payload['game']['result'], {'status': 'completed'});
+
+    expect(payload['game']['result'].containsKey('legs'), isFalse);
   });
 }
