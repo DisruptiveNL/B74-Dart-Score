@@ -28,6 +28,9 @@ class DartThrow {
   /// arrive over sync carry no hits and hang off a game that was never played.
   final int checkoutDarts;
 
+  /// Explicitly recorded double attempts; null means unknown.
+  final int? actualCheckoutDarts;
+
   const DartThrow({
     this.id,
     required this.gameId,
@@ -41,6 +44,7 @@ class DartThrow {
     this.bust = false,
     this.hitsJson,
     this.checkoutDarts = 0,
+    this.actualCheckoutDarts,
   });
 
   /// Whether this visit was an attempt at the leg: at least one of its darts
@@ -64,6 +68,7 @@ class DartThrow {
     'bust': bust ? 1 : 0,
     'hits_json': hitsJson,
     'checkout_darts': checkoutDarts,
+    'actual_checkout_darts': actualCheckoutDarts,
   };
 
   /// Reconstructs a throw from a SQLite row map.
@@ -80,5 +85,6 @@ class DartThrow {
     bust: (map['bust'] as int) == 1,
     hitsJson: map['hits_json'] as String?,
     checkoutDarts: map['checkout_darts'] as int? ?? 0,
+    actualCheckoutDarts: map['actual_checkout_darts'] as int?,
   );
 }

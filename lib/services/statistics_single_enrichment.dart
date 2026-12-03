@@ -25,7 +25,26 @@ abstract final class StatisticsSingleEnrichment {
         .where((t) => !t.bust && t.score >= 60 && t.score <= 99)
         .length;
 
-    // Checkout attempt coverage is not yet verified.
+    // Publish a denominator only when every source visit has
+    // reliable, explicitly recorded double-attempt coverage.
+    int? actualCheckoutDarts = 0;
+
+    for (final visit in throws) {
+      final attempts = visit.actualCheckoutDarts;
+      final finished = !visit.bust && visit.remainingAfter == 0;
+
+      if (attempts == null ||
+          attempts < 0 ||
+          attempts > 3 ||
+          attempts > visit.dartsUsed ||
+          (finished && attempts == 0)) {
+        actualCheckoutDarts = null;
+        break;
+      }
+
+      actualCheckoutDarts = actualCheckoutDarts! + attempts;
+    }
+
     return {
       'first9Scored': stats.first9Scored,
       'first9Darts': stats.first9Darts,
@@ -36,7 +55,7 @@ abstract final class StatisticsSingleEnrichment {
       'checkoutSuccesses': throws
           .where((t) => !t.bust && t.remainingAfter == 0)
           .length,
-      'checkoutDarts': null,
+      'checkoutDarts': actualCheckoutDarts,
     };
   }
 }

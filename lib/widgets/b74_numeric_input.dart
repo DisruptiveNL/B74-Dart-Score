@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
+import '../models/game.dart';
 import '../providers/game_provider.dart';
 
 /// B74 competition numeric visit entry. No auto-accept or timer.
@@ -24,77 +25,191 @@ class _B74NumericInputState extends State<B74NumericInput> {
 
   Future<void> _accept(GameProvider provider) async {
     if (_busy || _value.isEmpty) return;
+
     final score = int.tryParse(_value);
-    if (score == null || score > 180) {
+    if (score == null || score < 0 || score > 180) {
       setState(() => _error = 'Voer een score van 0 t/m 180 in');
       return;
     }
-    final checkout = !_bust && score == provider.currentPlayerState.remaining;
+
+    final bust = _bust;
+    final remaining = provider.currentPlayerState.remaining;
+    final playerId = provider.currentPlayerState.player.id;
+    final leg = provider.currentLeg;
+    final checkout = !bust && score == remaining;
+    final doubleOut = provider.currentCheckoutMode == CheckoutMode.doubleOut;
+
     int? finishDart;
     int? bustDarts;
-    if (_bust) {
-      bustDarts = await showDialog<int>(
-        context: context,
-        builder: (dialogContext) => AlertDialog(
-          title: const Text('BUST'),
-          content: const Text('Bij welke dart ontstond de BUST?'),
-          actions: [
-            for (final n in [1, 2, 3])
-              TextButton(
-                onPressed: () => Navigator.pop(dialogContext, n),
-                child: Text('DART $n'),
-              ),
-          ],
-        ),
-      );
-      if (bustDarts == null || !mounted) return;
+    int? actualCheckoutDarts;
+
+    // Outside checkout range, no finishing double can be attempted.
+    if (doubleOut && remaining > 170) {
+      actualCheckoutDarts = 0;
     }
-    if (checkout) {
-      finishDart = await showDialog<int>(
-        context: context,
-        builder: (dialogContext) => AlertDialog(
-          title: const Text('CHECKOUT!'),
-          content: const Text('Met welke dart is de finish gegooid?'),
-          actions: [
-            for (final n in [1, 2, 3])
-              TextButton(
-                onPressed: () => Navigator.pop(dialogContext, n),
-                child: Text('DART $n'),
-              ),
-          ],
-        ),
-      );
-      if (finishDart == null || !mounted) return;
-      final confirmed = await showDialog<bool>(
-        context: context,
-        builder: (dialogContext) => AlertDialog(
-          title: const Text('CHECKOUT BEVESTIGEN'),
-          content: Text(
-            'Bevestig de finish van $score punten met dart $finishDart. '
-            'Pas na bevestiging wordt de leg opgeslagen.',
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(dialogContext, false),
-              child: const Text('ANNULEREN'),
-            ),
-            FilledButton(
-              onPressed: () => Navigator.pop(dialogContext, true),
-              child: const Text('BEVESTIG CHECKOUT'),
-            ),
-          ],
-        ),
-      );
-      if (confirmed != true || !mounted) return;
-    }
-    setState(() => _busy = true);
+
+    // Lock the entire confirmation flow, including dialogs.
+    setState(() {
+      _busy = true;
+      _error = null;
+    });
+
     try {
+      if (bust) {
+        bustDarts = await showDialog<int>(
+          context: context,
+          builder: (dialogContext) => AlertDialog(
+            title: const Text('BUST'),
+            content: const Text('Bij welke dart ontstond de BUST?'),
+            actions: [
+              for (final n in [1, 2, 3])
+                TextButton(
+                  onPressed: () => Navigator.pop(dialogContext, n),
+                  child: Text('DART $n'),
+                ),
+            ],
+          ),
+        );
+
+        if (bustDarts == null || !mounted) return;
+      }
+
+      if (checkout) {
+        finishDart = await showDialog<int>(
+          context: context,
+          builder: (dialogContext) => AlertDialog(
+            title: const Text('CHECKOUT!'),
+            content: const Text('Met welke dart is de finish gegooid?'),
+            actions: [
+              for (final n in [1, 2, 3])
+                TextButton(
+                  onPressed: () => Navigator.pop(dialogContext, n),
+                  child: Text('DART $n'),
+                ),
+            ],
+          ),
+        );
+
+        if (finishDart == null || !mounted) return;
+
+        final finish = finishDart;
+        int? selected;
+
+        final confirmed = await showDialog<bool>(
+          context: context,
+          builder: (dialogContext) => StatefulBuilder(
+            builder: (context, setDialogState) => AlertDialog(
+              title: const Text('CHECKOUT BEVESTIGEN'),
+              content: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    'Bevestig de finish van $score punten met dart $finish. '
+                    'Pas na bevestiging wordt de leg opgeslagen.',
+                  ),
+                  if (doubleOut) ...[
+                    const SizedBox(height: 16),
+                    const Text('Hoeveel darts zijn op de dubbel gegooid?'),
+                    const SizedBox(height: 4),
+                    const Text('Inclusief de succesvolle dart.'),
+                    const SizedBox(height: 8),
+                    Wrap(
+                      spacing: 8,
+                      children: [
+                        for (var n = 1; n <= finish; n++)
+                          ChoiceChip(
+                            label: Text('$n'),
+                            selected: selected == n,
+                            onSelected: (value) => setDialogState(
+                              () => selected = value ? n : null,
+                            ),
+                          ),
+                      ],
+                    ),
+                  ],
+                ],
+              ),
+              actions: [
+                TextButton(
+                  onPressed: () => Navigator.pop(dialogContext, false),
+                  child: const Text('ANNULEREN'),
+                ),
+                FilledButton(
+                  onPressed: doubleOut && selected == null
+                      ? null
+                      : () => Navigator.pop(dialogContext, true),
+                  child: const Text('BEVESTIG CHECKOUT'),
+                ),
+              ],
+            ),
+          ),
+        );
+
+        if (confirmed != true || !mounted) return;
+
+        if (doubleOut) {
+          actualCheckoutDarts = selected;
+        }
+      } else if (doubleOut && remaining <= 170) {
+        final maxDarts = bust ? bustDarts! : 3;
+
+        actualCheckoutDarts = await showDialog<int>(
+          context: context,
+          builder: (dialogContext) => AlertDialog(
+            title: const Text('DUBBELPOGINGEN'),
+            content: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text('Resterend: $remaining'),
+                Text(bust ? 'BUST' : 'Score: $score'),
+                const SizedBox(height: 12),
+                const Text('Hoeveel darts zijn op de dubbel gegooid?'),
+                const SizedBox(height: 8),
+                Wrap(
+                  spacing: 8,
+                  children: [
+                    for (var n = 0; n <= maxDarts; n++)
+                      OutlinedButton(
+                        onPressed: () => Navigator.pop(dialogContext, n),
+                        child: Text('$n'),
+                      ),
+                  ],
+                ),
+              ],
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(dialogContext),
+                child: const Text('ANNULEREN'),
+              ),
+            ],
+          ),
+        );
+
+        if (actualCheckoutDarts == null || !mounted) return;
+      }
+
+      if (!mounted) return;
+
+      // Never apply a confirmation to another player or leg.
+      if (provider.currentPlayerState.player.id != playerId ||
+          provider.currentPlayerState.remaining != remaining ||
+          provider.currentLeg != leg) {
+        throw StateError(
+          'Wedstrijdstatus gewijzigd. Voer de beurt opnieuw in.',
+        );
+      }
+
       await provider.submitNumericVisit(
         score,
         finishDart: finishDart,
-        bust: _bust,
+        bust: bust,
         bustDarts: bustDarts,
+        actualCheckoutDarts: actualCheckoutDarts,
       );
+
       if (mounted) _set('');
     } catch (error) {
       if (mounted) setState(() => _error = error.toString());

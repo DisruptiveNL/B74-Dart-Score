@@ -34,7 +34,7 @@ class DbHelper {
 
   /// Schema version this build knows how to open. A backup written at a higher
   /// version is refused rather than opened, see [inspectBackup].
-  static const int schemaVersion = 36;
+  static const int schemaVersion = 37;
 
   /// Where the database file lives, overriding the platform default. Only set
   /// by tests, which point it at an in-memory database so each case starts on
@@ -1209,6 +1209,19 @@ class DbHelper {
     if (oldVersion < 36) {
       await _createStatisticsSingleOutbox(db);
     }
+    if (oldVersion < 37) {
+      final columns = await db.rawQuery('PRAGMA table_info(dart_throws)');
+      final hasActualCheckoutDarts = columns.any(
+        (column) => column['name'] == 'actual_checkout_darts',
+      );
+
+      if (!hasActualCheckoutDarts) {
+        await db.execute(
+          'ALTER TABLE dart_throws ADD COLUMN actual_checkout_darts INTEGER '
+          'CHECK (actual_checkout_darts BETWEEN 0 AND 3)',
+        );
+      }
+    }
   }
 
   /// Recomputes `dart_throws.checkout_darts` for every visit already on the
@@ -2230,7 +2243,8 @@ class DbHelper {
         thrown_at INTEGER NOT NULL,
         bust INTEGER NOT NULL DEFAULT 0,
         hits_json TEXT,
-        checkout_darts INTEGER NOT NULL DEFAULT 0
+        checkout_darts INTEGER NOT NULL DEFAULT 0,
+        actual_checkout_darts INTEGER CHECK (actual_checkout_darts BETWEEN 0 AND 3)
       )
     ''');
     await db.execute('''
@@ -3119,7 +3133,11 @@ class DbHelper {
 
       final changed = await txn.update(
         'dart_throws',
-        {'score': score, 'darts_used': dartsUsed},
+        {
+          'score': score,
+          'darts_used': dartsUsed,
+          'actual_checkout_darts': null,
+        },
         where: 'id = ? AND game_id = ?',
         whereArgs: [throwId, gameId],
       );
@@ -3127,9 +3145,9 @@ class DbHelper {
       for (final entry in laterRemainingBefore.entries) {
         await txn.update(
           'dart_throws',
-          {'remaining_before': entry.value},
-          where: 'id = ? AND game_id = ?',
-          whereArgs: [entry.key, gameId],
+          {'remaining_before': entry.value, 'actual_checkout_darts': null},
+          where: 'id = ? AND game_id = ? AND remaining_before <> ?',
+          whereArgs: [entry.key, gameId, entry.value],
         );
       }
     });
@@ -3155,6 +3173,7 @@ class DbHelper {
           'darts_used': dartsUsed,
           'bust': bust ? 1 : 0,
           'checkout_darts': 0,
+          'actual_checkout_darts': null,
         },
         where: 'id = ? AND game_id = ?',
         whereArgs: [throwId, gameId],
@@ -3163,9 +3182,9 @@ class DbHelper {
       for (final entry in laterRemainingBefore.entries) {
         await txn.update(
           'dart_throws',
-          {'remaining_before': entry.value},
-          where: 'id = ? AND game_id = ?',
-          whereArgs: [entry.key, gameId],
+          {'remaining_before': entry.value, 'actual_checkout_darts': null},
+          where: 'id = ? AND game_id = ? AND remaining_before <> ?',
+          whereArgs: [entry.key, gameId, entry.value],
         );
       }
     });

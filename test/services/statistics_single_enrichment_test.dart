@@ -10,6 +10,7 @@ DartThrow visit(
   bool bust = false,
   String? hits,
   int checkoutDarts = 0,
+  int? actualCheckoutDarts,
 }) {
   return DartThrow(
     gameId: 1,
@@ -23,6 +24,7 @@ DartThrow visit(
     bust: bust,
     hitsJson: hits,
     checkoutDarts: checkoutDarts,
+    actualCheckoutDarts: actualCheckoutDarts,
   );
 }
 
@@ -34,6 +36,71 @@ Map<String, dynamic> calculate(List<DartThrow> throws, int darts, int scored) {
 }
 
 void main() {
+  test('ENR-08: complete coverage publishes actual attempts', () {
+    final result = calculate(
+      [
+        visit(180, actualCheckoutDarts: 0),
+        visit(180, remaining: 321, actualCheckoutDarts: 0),
+        visit(101, remaining: 141, actualCheckoutDarts: 0),
+        visit(0, remaining: 40, actualCheckoutDarts: 3),
+        visit(40, remaining: 40, darts: 2, actualCheckoutDarts: 2),
+      ],
+      14,
+      501,
+    );
+
+    expect(result['checkoutSuccesses'], 1);
+    expect(result['checkoutDarts'], 5);
+  });
+
+  test('ENR-09: incomplete coverage remains unknown', () {
+    final result = calculate(
+      [
+        visit(0, remaining: 40),
+        visit(40, remaining: 40, darts: 1, actualCheckoutDarts: 1),
+      ],
+      4,
+      40,
+    );
+
+    expect(result['checkoutSuccesses'], 1);
+    expect(result['checkoutDarts'], isNull);
+  });
+
+  test('ENR-10: known zero differs from unknown', () {
+    final result = calculate([visit(100, actualCheckoutDarts: 0)], 3, 100);
+
+    expect(result['checkoutSuccesses'], 0);
+    expect(result['checkoutDarts'], 0);
+  });
+
+  test('ENR-11: bust attempts are included', () {
+    final result = calculate(
+      [
+        visit(0, remaining: 40, darts: 2, bust: true, actualCheckoutDarts: 2),
+        visit(40, remaining: 40, darts: 1, actualCheckoutDarts: 1),
+      ],
+      3,
+      40,
+    );
+
+    expect(result['checkoutSuccesses'], 1);
+    expect(result['checkoutDarts'], 3);
+  });
+
+  test('ENR-12: invalid attempts never produce a percentage', () {
+    for (final attempts in [-1, 0, 2, 4]) {
+      final result = calculate(
+        [visit(40, remaining: 40, darts: 1, actualCheckoutDarts: attempts)],
+        1,
+        40,
+      );
+
+      expect(result['checkoutSuccesses'], 1);
+      expect(result['checkoutDarts'], isNull);
+    }
+  });
+
   test('ENR-01: first nine resets for every leg', () {
     final result = calculate(
       [

@@ -39,6 +39,9 @@ void main() {
     /// Winds a current database back to how version 21 left it, so the
     /// backfill runs against rows that never carried the flag.
     Future<void> windBackTo21(Database db) async {
+      await db.execute(
+        'ALTER TABLE dart_throws DROP COLUMN actual_checkout_darts',
+      );
       await db.execute('ALTER TABLE dart_throws DROP COLUMN checkout_darts');
       // Versions 23 and 24 gave players a bot tier and a number within it.
       await db.execute('ALTER TABLE players DROP COLUMN bot_ordinal');

@@ -122,7 +122,7 @@ void main() {
     await db.setVersion(35);
     await DbHelper.debugReset();
     final migrated = await helper.db;
-    expect(await migrated.getVersion(), 36);
+    expect(await migrated.getVersion(), 37);
     expect(
       await migrated.query(
         'competition_inbox',
