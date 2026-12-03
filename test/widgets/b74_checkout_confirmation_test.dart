@@ -1,3 +1,4 @@
+import 'package:provider/provider.dart';
 import 'package:dartscore_app/models/game.dart';
 import 'package:dartscore_app/providers/game_provider.dart';
 import 'package:dartscore_app/widgets/b74_numeric_input.dart';
@@ -584,6 +585,507 @@ void main() {
       expect(game.currentPlayerState.player.id, playerId);
       expect(game.currentPlayerState.remaining, 169);
       expect(game.currentPlayerState.throws.length, before);
+    });
+
+    Future<void> settleVisit(WidgetTester tester) async {
+      await tester.runAsync(() async {
+        await Future<void>.delayed(const Duration(milliseconds: 250));
+      });
+      await tester.pumpAndSettle();
+    }
+
+    Finder attemptButton(int n) => find.descendant(
+      of: find.byType(AlertDialog),
+      matching: find.widgetWithText(OutlinedButton, '$n'),
+    );
+
+    void expectAttemptChoices(List<int> allowed) {
+      expect(find.text('DUBBELPOGINGEN'), findsOneWidget);
+
+      for (final n in [0, 1, 2, 3]) {
+        expect(
+          attemptButton(n),
+          allowed.contains(n) ? findsOneWidget : findsNothing,
+        );
+      }
+    }
+
+    testWidgets('VISIT-UI-01: 141 scoring 60 skips dialog', (tester) async {
+      await tester.runAsync(() => prepareCheckout(141));
+
+      final playerId = game.currentPlayerState.player.id;
+      final before = game.currentPlayerState.throws.length;
+
+      await openSmartCheckout(tester, 60);
+      await settleVisit(tester);
+
+      expect(find.byType(AlertDialog), findsNothing);
+
+      final state = game.playerStates.firstWhere(
+        (s) => s.player.id == playerId,
+      );
+
+      expect(state.throws.length, before + 1);
+      expect(state.remaining, 81);
+      expect(state.throws.last.score, 60);
+      expect(state.throws.last.actualCheckoutDarts, 0);
+    });
+
+    testWidgets('VISIT-UI-02: 141 scoring zero skips dialog', (tester) async {
+      await tester.runAsync(() => prepareCheckout(141));
+
+      final playerId = game.currentPlayerState.player.id;
+      final before = game.currentPlayerState.throws.length;
+
+      await openSmartCheckout(tester, 0);
+      await settleVisit(tester);
+
+      expect(find.byType(AlertDialog), findsNothing);
+
+      final state = game.playerStates.firstWhere(
+        (s) => s.player.id == playerId,
+      );
+
+      expect(state.throws.length, before + 1);
+      expect(state.remaining, 141);
+      expect(state.throws.last.actualCheckoutDarts, 0);
+    });
+
+    testWidgets('VISIT-UI-03: 141 scoring 101 offers zero or one', (
+      tester,
+    ) async {
+      await tester.runAsync(() => prepareCheckout(141));
+
+      final playerId = game.currentPlayerState.player.id;
+      final before = game.currentPlayerState.throws.length;
+
+      await openSmartCheckout(tester, 101);
+
+      expectAttemptChoices([0, 1]);
+
+      expect(game.currentPlayerState.throws.length, before);
+
+      await tester.tap(attemptButton(1));
+      await tester.pumpAndSettle();
+      await settleVisit(tester);
+
+      final state = game.playerStates.firstWhere(
+        (s) => s.player.id == playerId,
+      );
+
+      expect(state.throws.length, before + 1);
+      expect(state.remaining, 40);
+      expect(state.throws.last.actualCheckoutDarts, 1);
+    });
+
+    testWidgets('VISIT-UI-04: 141 scoring 120 can be cancelled', (
+      tester,
+    ) async {
+      await tester.runAsync(() => prepareCheckout(141));
+
+      final playerId = game.currentPlayerState.player.id;
+      final before = game.currentPlayerState.throws.length;
+
+      await openSmartCheckout(tester, 120);
+
+      expectAttemptChoices([0, 1]);
+
+      await tester.tap(find.text('ANNULEREN'));
+      await tester.pumpAndSettle();
+
+      expect(game.currentPlayerState.player.id, playerId);
+      expect(game.currentPlayerState.remaining, 141);
+      expect(game.currentPlayerState.throws.length, before);
+      expect(find.byType(AlertDialog), findsNothing);
+    });
+
+    testWidgets('VISIT-UI-05: 169 scoring 120 skips dialog', (tester) async {
+      await tester.runAsync(() => prepareCheckout(169));
+
+      final playerId = game.currentPlayerState.player.id;
+      final before = game.currentPlayerState.throws.length;
+
+      await openSmartCheckout(tester, 120);
+      await settleVisit(tester);
+
+      expect(find.byType(AlertDialog), findsNothing);
+
+      final state = game.playerStates.firstWhere(
+        (s) => s.player.id == playerId,
+      );
+
+      expect(state.throws.length, before + 1);
+      expect(state.remaining, 49);
+      expect(state.throws.last.actualCheckoutDarts, 0);
+    });
+
+    testWidgets('VISIT-UI-06: 60 scoring 20 offers zero to two', (
+      tester,
+    ) async {
+      await tester.runAsync(() => prepareCheckout(60));
+
+      final playerId = game.currentPlayerState.player.id;
+      final before = game.currentPlayerState.throws.length;
+
+      await openSmartCheckout(tester, 20);
+
+      expectAttemptChoices([0, 1, 2]);
+
+      await tester.tap(attemptButton(2));
+      await tester.pumpAndSettle();
+      await settleVisit(tester);
+
+      final state = game.playerStates.firstWhere(
+        (s) => s.player.id == playerId,
+      );
+
+      expect(state.throws.length, before + 1);
+      expect(state.remaining, 40);
+      expect(state.throws.last.actualCheckoutDarts, 2);
+    });
+
+    testWidgets('VISIT-UI-07: 40 scoring zero retains all choices', (
+      tester,
+    ) async {
+      await openSmartCheckout(tester, 0);
+
+      expectAttemptChoices([0, 1, 2, 3]);
+    });
+
+    testWidgets('VISIT-UI-08: 141 checkout selects dart 3 and one attempt', (
+      tester,
+    ) async {
+      await tester.runAsync(() => prepareCheckout(141));
+
+      final playerId = game.currentPlayerState.player.id;
+      final before = game.currentPlayerState.throws.length;
+
+      await openSmartCheckout(tester, 141);
+
+      expect(find.text('CHECKOUT BEVESTIGEN'), findsOneWidget);
+      expect(find.byType(AlertDialog), findsOneWidget);
+
+      for (final n in [1, 2]) {
+        expect(
+          tester
+              .widget<ChoiceChip>(find.widgetWithText(ChoiceChip, 'DART $n'))
+              .onSelected,
+          isNull,
+        );
+      }
+
+      expect(
+        tester
+            .widget<ChoiceChip>(find.widgetWithText(ChoiceChip, 'DART 3'))
+            .selected,
+        isTrue,
+      );
+
+      expect(
+        tester
+            .widget<ChoiceChip>(find.widgetWithText(ChoiceChip, '1'))
+            .selected,
+        isTrue,
+      );
+
+      expect(find.widgetWithText(ChoiceChip, '0'), findsNothing);
+      expect(find.widgetWithText(ChoiceChip, '2'), findsNothing);
+      expect(find.widgetWithText(ChoiceChip, '3'), findsNothing);
+
+      expect(game.currentPlayerState.throws.length, before);
+
+      await tester.tap(find.text('BEVESTIG CHECKOUT'));
+      await tester.pumpAndSettle();
+      await settleVisit(tester);
+
+      final state = game.playerStates.firstWhere(
+        (s) => s.player.id == playerId,
+      );
+
+      expect(state.throws.length, before + 1);
+      expect(state.throws.last.score, 141);
+      expect(state.throws.last.dartsUsed, 3);
+      expect(state.throws.last.actualCheckoutDarts, 1);
+    });
+
+    testWidgets('VISIT-UI-09: 170 scoring 120 offers zero or one', (
+      tester,
+    ) async {
+      await tester.runAsync(() => prepareCheckout(170));
+
+      final playerId = game.currentPlayerState.player.id;
+      final before = game.currentPlayerState.throws.length;
+
+      await openSmartCheckout(tester, 120);
+
+      expectAttemptChoices([0, 1]);
+
+      await tester.tap(attemptButton(0));
+      await tester.pumpAndSettle();
+      await settleVisit(tester);
+
+      final state = game.playerStates.firstWhere(
+        (s) => s.player.id == playerId,
+      );
+
+      expect(state.throws.length, before + 1);
+      expect(state.remaining, 50);
+      expect(state.throws.last.actualCheckoutDarts, 0);
+    });
+
+    Future<void> expectRejectedVisit({
+      required int remaining,
+      required int score,
+      required int attempts,
+      bool bust = false,
+      int? bustDarts,
+    }) async {
+      await prepareCheckout(remaining);
+
+      final playerId = game.currentPlayerState.player.id;
+      final before = game.currentPlayerState.throws.length;
+      final totalBefore = game.playerStates.fold<int>(
+        0,
+        (sum, state) => sum + state.throws.length,
+      );
+
+      await expectLater(
+        game.submitNumericVisit(
+          score,
+          bust: bust,
+          bustDarts: bustDarts,
+          actualCheckoutDarts: attempts,
+        ),
+        throwsArgumentError,
+      );
+
+      expect(game.currentPlayerState.player.id, playerId);
+      expect(game.currentPlayerState.remaining, remaining);
+      expect(game.currentPlayerState.throws.length, before);
+
+      expect(
+        game.playerStates.fold<int>(
+          0,
+          (sum, state) => sum + state.throws.length,
+        ),
+        totalBefore,
+      );
+    }
+
+    test('VISIT-PROVIDER-01: 141 scoring 60 rejects one attempt', () async {
+      await expectRejectedVisit(remaining: 141, score: 60, attempts: 1);
+    });
+
+    test('VISIT-PROVIDER-02: 141 scoring 101 rejects two attempts', () async {
+      await expectRejectedVisit(remaining: 141, score: 101, attempts: 2);
+    });
+
+    test('VISIT-PROVIDER-03: 501 scoring 180 rejects one attempt', () async {
+      await expectRejectedVisit(remaining: 501, score: 180, attempts: 1);
+    });
+
+    test('VISIT-PROVIDER-04: 141 bust rejects two attempts', () async {
+      await expectRejectedVisit(
+        remaining: 141,
+        score: 0,
+        attempts: 2,
+        bust: true,
+        bustDarts: 3,
+      );
+    });
+
+    test('VISIT-PROVIDER-05: 141 bust accepts one attempt', () async {
+      await prepareCheckout(141);
+
+      final playerId = game.currentPlayerState.player.id;
+      final before = game.currentPlayerState.throws.length;
+
+      await game.submitNumericVisit(
+        0,
+        bust: true,
+        bustDarts: 3,
+        actualCheckoutDarts: 1,
+      );
+
+      final state = game.playerStates.firstWhere(
+        (s) => s.player.id == playerId,
+      );
+
+      expect(state.throws.length, before + 1);
+      expect(state.remaining, 141);
+      expect(state.throws.last.score, 0);
+      expect(state.throws.last.bust, isTrue);
+      expect(state.throws.last.dartsUsed, 3);
+      expect(state.throws.last.actualCheckoutDarts, 1);
+    });
+
+    test(
+      'VISIT-PROVIDER-06: legacy visit preserves unknown attempts',
+      () async {
+        await prepareCheckout(141);
+
+        final playerId = game.currentPlayerState.player.id;
+
+        await game.submitNumericVisit(60);
+
+        final state = game.playerStates.firstWhere(
+          (s) => s.player.id == playerId,
+        );
+
+        expect(state.remaining, 81);
+        expect(state.throws.last.actualCheckoutDarts, isNull);
+      },
+    );
+
+    test('VISIT-PROVIDER-07: impossible early bust is rejected', () async {
+      await expectRejectedVisit(
+        remaining: 141,
+        score: 0,
+        attempts: 0,
+        bust: true,
+        bustDarts: 2,
+      );
+    });
+
+    testWidgets('VISIT-BUST-UI-01: 141 disables early bust darts', (
+      tester,
+    ) async {
+      await tester.runAsync(() => prepareCheckout(141));
+
+      final playerId = game.currentPlayerState.player.id;
+      final before = game.currentPlayerState.throws.length;
+
+      await tester.pumpWidget(
+        MaterialApp(
+          home: ChangeNotifierProvider<GameProvider>.value(
+            value: game,
+            child: const Scaffold(body: B74NumericInput()),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.widgetWithText(OutlinedButton, 'BUST'));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.widgetWithText(FilledButton, 'ACCEPT'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Bij welke dart ontstond de BUST?'), findsOneWidget);
+
+      for (final n in [1, 2]) {
+        expect(
+          tester
+              .widget<TextButton>(find.widgetWithText(TextButton, 'DART $n'))
+              .onPressed,
+          isNull,
+        );
+      }
+
+      final third = find.widgetWithText(TextButton, 'DART 3');
+
+      expect(tester.widget<TextButton>(third).onPressed, isNotNull);
+
+      await tester.tap(third);
+      await tester.pumpAndSettle();
+
+      expectAttemptChoices([0, 1]);
+
+      await tester.tap(attemptButton(1));
+      await tester.pumpAndSettle();
+      await settleVisit(tester);
+
+      final state = game.playerStates.firstWhere(
+        (s) => s.player.id == playerId,
+      );
+
+      expect(state.throws.length, before + 1);
+      expect(state.remaining, 141);
+      expect(state.throws.last.bust, isTrue);
+      expect(state.throws.last.score, 0);
+      expect(state.throws.last.dartsUsed, 3);
+      expect(state.throws.last.actualCheckoutDarts, 1);
+    });
+
+    testWidgets('VISIT-BUST-UI-02: 60 first dart bust records zero', (
+      tester,
+    ) async {
+      await tester.runAsync(() => prepareCheckout(60));
+
+      final playerId = game.currentPlayerState.player.id;
+      final before = game.currentPlayerState.throws.length;
+
+      await tester.pumpWidget(
+        MaterialApp(
+          home: ChangeNotifierProvider<GameProvider>.value(
+            value: game,
+            child: const Scaffold(body: B74NumericInput()),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.widgetWithText(OutlinedButton, 'BUST'));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.widgetWithText(FilledButton, 'ACCEPT'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Bij welke dart ontstond de BUST?'), findsOneWidget);
+
+      await tester.tap(find.widgetWithText(TextButton, 'DART 1'));
+      await tester.pumpAndSettle();
+      await settleVisit(tester);
+
+      expect(find.byType(AlertDialog), findsNothing);
+
+      final state = game.playerStates.firstWhere(
+        (s) => s.player.id == playerId,
+      );
+
+      expect(state.throws.length, before + 1);
+      expect(state.remaining, 60);
+      expect(state.throws.last.bust, isTrue);
+      expect(state.throws.last.dartsUsed, 1);
+      expect(state.throws.last.actualCheckoutDarts, 0);
+    });
+
+    testWidgets('VISIT-BUST-UI-03: cancelling attempts preserves visit', (
+      tester,
+    ) async {
+      await tester.runAsync(() => prepareCheckout(141));
+
+      final playerId = game.currentPlayerState.player.id;
+      final before = game.currentPlayerState.throws.length;
+
+      await tester.pumpWidget(
+        MaterialApp(
+          home: ChangeNotifierProvider<GameProvider>.value(
+            value: game,
+            child: const Scaffold(body: B74NumericInput()),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.widgetWithText(OutlinedButton, 'BUST'));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.widgetWithText(FilledButton, 'ACCEPT'));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.widgetWithText(TextButton, 'DART 3'));
+      await tester.pumpAndSettle();
+
+      expectAttemptChoices([0, 1]);
+
+      await tester.tap(find.text('ANNULEREN'));
+      await tester.pumpAndSettle();
+
+      expect(game.currentPlayerState.player.id, playerId);
+      expect(game.currentPlayerState.remaining, 141);
+      expect(game.currentPlayerState.throws.length, before);
+      expect(find.byType(AlertDialog), findsNothing);
     });
 
     Future<void> openConfirmation(WidgetTester tester) async {

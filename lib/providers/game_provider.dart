@@ -1348,14 +1348,15 @@ class GameProvider extends ChangeNotifier
         );
       }
 
-      if (checkout &&
-          currentCheckoutMode == CheckoutMode.doubleOut &&
-          !b74PossibleDoubleAttempts(
-            remaining,
-            dartsUsed,
+      if (currentCheckoutMode == CheckoutMode.doubleOut &&
+          !b74PossibleVisitDoubleAttempts(
+            remaining: remaining,
+            score: score,
+            dartsUsed: dartsUsed,
+            bust: bust,
           ).contains(actualCheckoutDarts)) {
         throw ArgumentError(
-          'Dit aantal dubbelpogingen is niet mogelijk bij deze finish',
+          'Dit aantal dubbelpogingen is niet mogelijk bij deze beurt',
         );
       }
     }

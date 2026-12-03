@@ -44,11 +44,6 @@ class _B74NumericInputState extends State<B74NumericInput> {
     int? bustDarts;
     int? actualCheckoutDarts;
 
-    // Outside checkout range, no finishing double can be attempted.
-    if (doubleOut && remaining > 170) {
-      actualCheckoutDarts = 0;
-    }
-
     // Lock the entire confirmation flow, including dialogs.
     setState(() {
       _busy = true;
@@ -57,6 +52,26 @@ class _B74NumericInputState extends State<B74NumericInput> {
 
     try {
       if (bust) {
+        final validBustDarts = doubleOut
+            ? [
+                for (final n in [1, 2, 3])
+                  if (b74PossibleVisitDoubleAttempts(
+                    remaining: remaining,
+                    score: 0,
+                    dartsUsed: n,
+                    bust: true,
+                  ).isNotEmpty)
+                    n,
+              ]
+            : [1, 2, 3];
+
+        if (validBustDarts.isEmpty) {
+          setState(() {
+            _error = 'Geen geldige BUST mogelijk';
+          });
+          return;
+        }
+
         bustDarts = await showDialog<int>(
           context: context,
           builder: (dialogContext) => AlertDialog(
@@ -65,7 +80,9 @@ class _B74NumericInputState extends State<B74NumericInput> {
             actions: [
               for (final n in [1, 2, 3])
                 TextButton(
-                  onPressed: () => Navigator.pop(dialogContext, n),
+                  onPressed: validBustDarts.contains(n)
+                      ? () => Navigator.pop(dialogContext, n)
+                      : null,
                   child: Text('DART $n'),
                 ),
             ],
@@ -96,7 +113,12 @@ class _B74NumericInputState extends State<B74NumericInput> {
           final finish = selectedFinish;
           if (!doubleOut || finish == null) return const [];
 
-          return b74PossibleDoubleAttempts(remaining, finish);
+          return b74PossibleVisitDoubleAttempts(
+            remaining: remaining,
+            score: score,
+            dartsUsed: finish,
+            bust: false,
+          );
         }
 
         void updateAttempts() {
@@ -212,44 +234,62 @@ class _B74NumericInputState extends State<B74NumericInput> {
         if (doubleOut) {
           actualCheckoutDarts = selectedAttempts;
         }
-      } else if (doubleOut && remaining <= 170) {
-        final maxDarts = bust ? bustDarts! : 3;
+      } else if (doubleOut) {
+        final usedDarts = bust ? bustDarts! : 3;
 
-        actualCheckoutDarts = await showDialog<int>(
-          context: context,
-          builder: (dialogContext) => AlertDialog(
-            title: const Text('DUBBELPOGINGEN'),
-            content: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text('Resterend: $remaining'),
-                Text(bust ? 'BUST' : 'Score: $score'),
-                const SizedBox(height: 12),
-                const Text('Hoeveel darts zijn op de dubbel gegooid?'),
-                const SizedBox(height: 8),
-                Wrap(
-                  spacing: 8,
-                  children: [
-                    for (var n = 0; n <= maxDarts; n++)
-                      OutlinedButton(
-                        onPressed: () => Navigator.pop(dialogContext, n),
-                        child: Text('$n'),
-                      ),
-                  ],
+        final validAttempts = b74PossibleVisitDoubleAttempts(
+          remaining: remaining,
+          score: bust ? 0 : score,
+          dartsUsed: usedDarts,
+          bust: bust,
+        );
+
+        if (validAttempts.isEmpty) {
+          setState(() {
+            _error = 'Geen geldige combinatie voor deze beurt';
+          });
+          return;
+        }
+
+        if (validAttempts.length == 1) {
+          actualCheckoutDarts = validAttempts.single;
+        } else {
+          actualCheckoutDarts = await showDialog<int>(
+            context: context,
+            builder: (dialogContext) => AlertDialog(
+              title: const Text('DUBBELPOGINGEN'),
+              content: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text('Resterend: $remaining'),
+                  Text(bust ? 'BUST' : 'Score: $score'),
+                  const SizedBox(height: 12),
+                  const Text('Hoeveel darts zijn op de dubbel gegooid?'),
+                  const SizedBox(height: 8),
+                  Wrap(
+                    spacing: 8,
+                    children: [
+                      for (final n in validAttempts)
+                        OutlinedButton(
+                          onPressed: () => Navigator.pop(dialogContext, n),
+                          child: Text('$n'),
+                        ),
+                    ],
+                  ),
+                ],
+              ),
+              actions: [
+                TextButton(
+                  onPressed: () => Navigator.pop(dialogContext),
+                  child: const Text('ANNULEREN'),
                 ),
               ],
             ),
-            actions: [
-              TextButton(
-                onPressed: () => Navigator.pop(dialogContext),
-                child: const Text('ANNULEREN'),
-              ),
-            ],
-          ),
-        );
+          );
 
-        if (actualCheckoutDarts == null || !mounted) return;
+          if (actualCheckoutDarts == null || !mounted) return;
+        }
       }
 
       if (!mounted) return;
