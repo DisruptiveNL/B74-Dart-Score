@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import '../models/game.dart';
 import '../providers/game_provider.dart';
+import '../utils/b74_finish_validation.dart';
 
 /// B74 competition numeric visit entry. No auto-accept or timer.
 class B74NumericInput extends StatefulWidget {
@@ -75,81 +76,141 @@ class _B74NumericInputState extends State<B74NumericInput> {
       }
 
       if (checkout) {
-        finishDart = await showDialog<int>(
-          context: context,
-          builder: (dialogContext) => AlertDialog(
-            title: const Text('CHECKOUT!'),
-            content: const Text('Met welke dart is de finish gegooid?'),
-            actions: [
-              for (final n in [1, 2, 3])
-                TextButton(
-                  onPressed: () => Navigator.pop(dialogContext, n),
-                  child: Text('DART $n'),
-                ),
-            ],
-          ),
+        final validDarts = b74PossibleFinishDarts(
+          remaining,
+          provider.currentCheckoutMode,
         );
 
-        if (finishDart == null || !mounted) return;
+        if (validDarts.isEmpty) {
+          setState(() {
+            _error = 'Geen geldige checkout mogelijk voor $score punten';
+          });
+          return;
+        }
 
-        final finish = finishDart;
-        int? selected;
+        int? selectedFinish = validDarts.length == 1 ? validDarts.single : null;
+
+        int? selectedAttempts;
+
+        List<int> possibleAttempts() {
+          final finish = selectedFinish;
+          if (!doubleOut || finish == null) return const [];
+
+          return b74PossibleDoubleAttempts(remaining, finish);
+        }
+
+        void updateAttempts() {
+          final attempts = possibleAttempts();
+          selectedAttempts = attempts.length == 1 ? attempts.single : null;
+        }
+
+        updateAttempts();
 
         final confirmed = await showDialog<bool>(
           context: context,
           builder: (dialogContext) => StatefulBuilder(
-            builder: (context, setDialogState) => AlertDialog(
-              title: const Text('CHECKOUT BEVESTIGEN'),
-              content: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    'Bevestig de finish van $score punten met dart $finish. '
-                    'Pas na bevestiging wordt de leg opgeslagen.',
-                  ),
-                  if (doubleOut) ...[
+            builder: (context, setDialogState) {
+              final attempts = possibleAttempts();
+
+              final canConfirm =
+                  selectedFinish != null &&
+                  (!doubleOut ||
+                      (selectedAttempts != null &&
+                          attempts.contains(selectedAttempts)));
+
+              return AlertDialog(
+                scrollable: true,
+                title: const Text('CHECKOUT BEVESTIGEN'),
+                content: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      'Checkout: $score punten',
+                      style: Theme.of(context).textTheme.titleLarge,
+                    ),
                     const SizedBox(height: 16),
-                    const Text('Hoeveel darts zijn op de dubbel gegooid?'),
-                    const SizedBox(height: 4),
-                    const Text('Inclusief de succesvolle dart.'),
+                    const Text('Met welke dart is de finish gegooid?'),
                     const SizedBox(height: 8),
                     Wrap(
                       spacing: 8,
+                      runSpacing: 8,
                       children: [
-                        for (var n = 1; n <= finish; n++)
+                        for (final n in [1, 2, 3])
                           ChoiceChip(
-                            label: Text('$n'),
-                            selected: selected == n,
-                            onSelected: (value) => setDialogState(
-                              () => selected = value ? n : null,
-                            ),
+                            label: Text('DART $n'),
+                            selected: selectedFinish == n,
+                            onSelected: validDarts.contains(n)
+                                ? (value) {
+                                    setDialogState(() {
+                                      selectedFinish = n;
+                                      updateAttempts();
+                                    });
+                                  }
+                                : null,
                           ),
                       ],
                     ),
+                    if (validDarts.length == 1)
+                      const Padding(
+                        padding: EdgeInsets.only(top: 8),
+                        child: Text('Finishdart automatisch bepaald.'),
+                      ),
+                    if (doubleOut && selectedFinish != null) ...[
+                      const SizedBox(height: 16),
+                      const Text('Aantal dubbelpogingen'),
+                      const SizedBox(height: 4),
+                      const Text('Inclusief de succesvolle dart.'),
+                      const SizedBox(height: 8),
+                      Wrap(
+                        spacing: 8,
+                        runSpacing: 8,
+                        children: [
+                          for (final n in attempts)
+                            ChoiceChip(
+                              label: Text('$n'),
+                              selected: selectedAttempts == n,
+                              onSelected: (value) {
+                                setDialogState(() {
+                                  selectedAttempts = n;
+                                });
+                              },
+                            ),
+                        ],
+                      ),
+                      if (attempts.length == 1)
+                        const Padding(
+                          padding: EdgeInsets.only(top: 8),
+                          child: Text('Dubbelpogingen automatisch bepaald.'),
+                        ),
+                    ],
+                    const SizedBox(height: 16),
+                    const Text('Pas na bevestiging wordt de leg opgeslagen.'),
                   ],
+                ),
+                actions: [
+                  TextButton(
+                    onPressed: () => Navigator.pop(dialogContext, false),
+                    child: const Text('ANNULEREN'),
+                  ),
+                  FilledButton(
+                    onPressed: canConfirm
+                        ? () => Navigator.pop(dialogContext, true)
+                        : null,
+                    child: const Text('BEVESTIG CHECKOUT'),
+                  ),
                 ],
-              ),
-              actions: [
-                TextButton(
-                  onPressed: () => Navigator.pop(dialogContext, false),
-                  child: const Text('ANNULEREN'),
-                ),
-                FilledButton(
-                  onPressed: doubleOut && selected == null
-                      ? null
-                      : () => Navigator.pop(dialogContext, true),
-                  child: const Text('BEVESTIG CHECKOUT'),
-                ),
-              ],
-            ),
+              );
+            },
           ),
         );
 
         if (confirmed != true || !mounted) return;
 
+        finishDart = selectedFinish;
+
         if (doubleOut) {
-          actualCheckoutDarts = selected;
+          actualCheckoutDarts = selectedAttempts;
         }
       } else if (doubleOut && remaining <= 170) {
         final maxDarts = bust ? bustDarts! : 3;

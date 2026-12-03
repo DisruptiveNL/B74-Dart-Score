@@ -1350,9 +1350,12 @@ class GameProvider extends ChangeNotifier
 
       if (checkout &&
           currentCheckoutMode == CheckoutMode.doubleOut &&
-          actualCheckoutDarts == 0) {
+          !b74PossibleDoubleAttempts(
+            remaining,
+            dartsUsed,
+          ).contains(actualCheckoutDarts)) {
         throw ArgumentError(
-          'Een double-out finish vereist minimaal een dubbelpoging',
+          'Dit aantal dubbelpogingen is niet mogelijk bij deze finish',
         );
       }
     }

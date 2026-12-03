@@ -1,4 +1,6 @@
 import 'package:flutter/material.dart';
+import '../models/game.dart';
+import '../utils/b74_finish_validation.dart';
 
 /// 701 adapter using the same keypad layout and quick scores as singles.
 /// Does not depend on GameProvider, so the 501 workflow stays unchanged.
@@ -42,46 +44,93 @@ class _B74DoublesNumericInputState extends State<B74DoublesNumericInput> {
 
   Future<void> _accept() async {
     if (_busy || widget.disabled || _value.isEmpty) return;
+
     final score = int.tryParse(_value);
+
     if (score == null || score < 0 || score > 180) {
       setState(() => _error = 'Voer een score van 0 t/m 180 in');
       return;
     }
+
+    final remaining = widget.remaining;
+    final checkOut = widget.checkOut;
+
     bool checkout = false;
     bool bust = _bust;
-    if (!bust && score > widget.remaining) bust = true;
-    if (!bust && widget.remaining - score == 1 && widget.checkOut != 'straight') bust = true;
-    if (!bust && score == widget.remaining) {
-      final dart = await _checkoutDart();
-      if (dart == null || !mounted) return;
-      _confirmedCheckoutDart = dart;
-      checkout = true;
+
+    if (!bust && score > remaining) bust = true;
+
+    if (!bust && remaining - score == 1 && checkOut != 'straight') {
+      bust = true;
     }
-    if (bust) {
-      final dart = await showDialog<int>(
-        context: context,
-        builder: (c) => AlertDialog(
-          title: const Text('BUST'),
-          content: const Text('Bij welke dart ontstond de bust?'),
-          actions: [
-            for (final n in [1, 2, 3])
-              TextButton(
-                onPressed: () => Navigator.pop(c, n),
-                child: Text('DART $n'),
-              ),
-          ],
-        ),
-      );
-      if (dart == null || !mounted) return;
-    }
-    setState(() => _busy = true);
+
+    setState(() {
+      _busy = true;
+      _error = null;
+    });
+
     try {
+      if (!bust && score == remaining) {
+        final mode = switch (checkOut) {
+          'straight' => CheckoutMode.straightOut,
+          'double' => CheckoutMode.doubleOut,
+          'master' => CheckoutMode.masterOut,
+          _ => throw ArgumentError('Onbekende checkoutmode'),
+        };
+
+        final validDarts = b74PossibleFinishDarts(remaining, mode);
+
+        if (validDarts.isEmpty) {
+          setState(() {
+            _error = 'Geen geldige checkout mogelijk voor $score punten';
+          });
+          return;
+        }
+
+        final dart = await _checkoutDart(validDarts);
+
+        if (dart == null || !mounted) return;
+
+        _confirmedCheckoutDart = dart;
+        checkout = true;
+      }
+
+      if (bust) {
+        final dart = await showDialog<int>(
+          context: context,
+          builder: (c) => AlertDialog(
+            title: const Text('BUST'),
+            content: const Text('Bij welke dart ontstond de bust?'),
+            actions: [
+              for (final n in [1, 2, 3])
+                TextButton(
+                  onPressed: () => Navigator.pop(c, n),
+                  child: Text('DART $n'),
+                ),
+            ],
+          ),
+        );
+
+        if (dart == null || !mounted) return;
+      }
+
+      if (!mounted) return;
+
+      if (widget.disabled ||
+          widget.remaining != remaining ||
+          widget.checkOut != checkOut) {
+        throw StateError(
+          'Wedstrijdstatus gewijzigd. Voer de beurt opnieuw in.',
+        );
+      }
+
       await widget.onSubmit(
         bust ? 0 : score,
         bust,
         checkout,
         checkout ? _confirmedCheckoutDart : null,
       );
+
       if (mounted) _set('');
     } catch (e) {
       if (mounted) setState(() => _error = '$e');
@@ -90,9 +139,9 @@ class _B74DoublesNumericInputState extends State<B74DoublesNumericInput> {
     }
   }
 
-  /// Like singles 501: the writer confirms the finishing dart only.
-  /// The score was already entered through the numeric keypad.
-  Future<int?> _checkoutDart() => showDialog<int>(
+  /// Only valid finishing darts can be selected.
+  /// Selecting a dart explicitly confirms the checkout.
+  Future<int?> _checkoutDart(List<int> validDarts) => showDialog<int>(
     context: context,
     builder: (context) => AlertDialog(
       title: const Text('CHECKOUT'),
@@ -104,7 +153,9 @@ class _B74DoublesNumericInputState extends State<B74DoublesNumericInput> {
         ),
         for (final dart in [1, 2, 3])
           TextButton(
-            onPressed: () => Navigator.pop(context, dart),
+            onPressed: validDarts.contains(dart)
+                ? () => Navigator.pop(context, dart)
+                : null,
             child: Text('DART $dart'),
           ),
       ],

@@ -327,6 +327,265 @@ void main() {
       expect(find.text('DUBBELPOGINGEN'), findsNothing);
     });
 
+    Future<void> openSmartCheckout(WidgetTester tester, int score) async {
+      usePhoneSurface(tester, size: const Size(480, 960));
+
+      await tester.pumpWidget(
+        testApp(const Scaffold(body: B74NumericInput()), game: game),
+      );
+
+      await tester.pumpAndSettle();
+
+      for (final digit in '$score'.split('')) {
+        await tester.tap(find.widgetWithText(OutlinedButton, digit).last);
+        await tester.pump();
+      }
+
+      await tester.tap(find.text('ACCEPT'));
+      await tester.pumpAndSettle();
+    }
+
+    Future<void> prepareCheckout(int remaining) async {
+      final players = await insertPlayers(['Smart A', 'Smart B']);
+
+      await game.startGame(
+        Game(
+          startScore: 501,
+          checkoutMode: CheckoutMode.doubleOut,
+          legs: 3,
+          sets: 1,
+          createdAt: DateTime.now(),
+          startingOrder: StartingOrder.fixed,
+        ),
+        players,
+      );
+
+      var points = 501 - remaining;
+
+      while (points > 0) {
+        final score = points > 180 ? 180 : points;
+        await game.submitNumericVisit(score);
+        await game.submitNumericVisit(0);
+        points -= score;
+      }
+
+      expect(game.currentPlayerState.remaining, remaining);
+    }
+
+    test('SMART-PROVIDER-01: 170 rejects two double attempts', () async {
+      await prepareCheckout(170);
+
+      final before = game.currentPlayerState.throws.length;
+      final playerId = game.currentPlayerState.player.id;
+
+      await expectLater(
+        game.submitNumericVisit(170, finishDart: 3, actualCheckoutDarts: 2),
+        throwsArgumentError,
+      );
+
+      expect(game.currentPlayerState.player.id, playerId);
+      expect(game.currentPlayerState.remaining, 170);
+      expect(game.currentPlayerState.throws.length, before);
+    });
+
+    test(
+      'SMART-PROVIDER-02: 100 rejects two attempts with two darts',
+      () async {
+        await prepareCheckout(100);
+
+        final before = game.currentPlayerState.throws.length;
+
+        await expectLater(
+          game.submitNumericVisit(100, finishDart: 2, actualCheckoutDarts: 2),
+          throwsArgumentError,
+        );
+
+        expect(game.currentPlayerState.remaining, 100);
+        expect(game.currentPlayerState.throws.length, before);
+      },
+    );
+
+    test('SMART-PROVIDER-03: 170 accepts one double attempt', () async {
+      await prepareCheckout(170);
+
+      final playerId = game.currentPlayerState.player.id;
+      final before = game.currentPlayerState.throws.length;
+
+      await game.submitNumericVisit(170, finishDart: 3, actualCheckoutDarts: 1);
+
+      final state = game.playerStates.firstWhere(
+        (state) => state.player.id == playerId,
+      );
+
+      expect(state.throws.length, before + 1);
+      expect(state.throws.last.score, 170);
+      expect(state.throws.last.actualCheckoutDarts, 1);
+    });
+
+    test('SMART-PROVIDER-04: legacy checkout remains supported', () async {
+      await prepareCheckout(170);
+
+      final playerId = game.currentPlayerState.player.id;
+
+      await game.submitNumericVisit(170, finishDart: 3);
+
+      final state = game.playerStates.firstWhere(
+        (state) => state.player.id == playerId,
+      );
+
+      expect(state.throws.last.score, 170);
+      expect(state.throws.last.actualCheckoutDarts, isNull);
+    });
+
+    testWidgets('SMART-UI-01: checkout uses one dialog', (tester) async {
+      await openSmartCheckout(tester, 40);
+
+      expect(find.byType(AlertDialog), findsOneWidget);
+      expect(find.text('CHECKOUT BEVESTIGEN'), findsOneWidget);
+      expect(find.text('CHECKOUT!'), findsNothing);
+
+      final confirm = find.widgetWithText(FilledButton, 'BEVESTIG CHECKOUT');
+
+      expect(tester.widget<FilledButton>(confirm).onPressed, isNull);
+
+      await tester.tap(find.text('DART 1'));
+      await tester.pumpAndSettle();
+
+      expect(find.byType(AlertDialog), findsOneWidget);
+
+      final attempt = tester.widget<ChoiceChip>(
+        find.widgetWithText(ChoiceChip, '1'),
+      );
+
+      expect(attempt.selected, isTrue);
+      expect(find.widgetWithText(ChoiceChip, '2'), findsNothing);
+      expect(find.widgetWithText(ChoiceChip, '3'), findsNothing);
+
+      expect(tester.widget<FilledButton>(confirm).onPressed, isNotNull);
+    });
+
+    testWidgets('SMART-UI-02: changing finish resets attempts', (tester) async {
+      await openSmartCheckout(tester, 40);
+
+      await tester.tap(find.text('DART 3'));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.widgetWithText(ChoiceChip, '3'));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.text('DART 2'));
+      await tester.pumpAndSettle();
+
+      expect(find.widgetWithText(ChoiceChip, '3'), findsNothing);
+
+      final confirm = find.widgetWithText(FilledButton, 'BEVESTIG CHECKOUT');
+
+      expect(tester.widget<FilledButton>(confirm).onPressed, isNull);
+
+      await tester.tap(find.widgetWithText(ChoiceChip, '2'));
+      await tester.pumpAndSettle();
+
+      expect(tester.widget<FilledButton>(confirm).onPressed, isNotNull);
+    });
+
+    testWidgets('SMART-UI-03: 100 disables first dart', (tester) async {
+      await tester.runAsync(() => prepareCheckout(100));
+
+      await openSmartCheckout(tester, 100);
+
+      final first = tester.widget<ChoiceChip>(
+        find.widgetWithText(ChoiceChip, 'DART 1'),
+      );
+
+      expect(first.onSelected, isNull);
+
+      await tester.tap(find.text('DART 2'));
+      await tester.pumpAndSettle();
+
+      final attempt = tester.widget<ChoiceChip>(
+        find.widgetWithText(ChoiceChip, '1'),
+      );
+
+      expect(attempt.selected, isTrue);
+      expect(find.widgetWithText(ChoiceChip, '2'), findsNothing);
+    });
+
+    testWidgets('SMART-UI-04: 170 automatically selects both values', (
+      tester,
+    ) async {
+      await tester.runAsync(() => prepareCheckout(170));
+
+      final playerId = game.currentPlayerState.player.id;
+      final before = game.currentPlayerState.throws.length;
+
+      await openSmartCheckout(tester, 170);
+
+      for (final n in [1, 2]) {
+        final chip = tester.widget<ChoiceChip>(
+          find.widgetWithText(ChoiceChip, 'DART $n'),
+        );
+
+        expect(chip.onSelected, isNull);
+      }
+
+      final third = tester.widget<ChoiceChip>(
+        find.widgetWithText(ChoiceChip, 'DART 3'),
+      );
+
+      expect(third.selected, isTrue);
+
+      final attempt = tester.widget<ChoiceChip>(
+        find.widgetWithText(ChoiceChip, '1'),
+      );
+
+      expect(attempt.selected, isTrue);
+
+      final confirm = find.widgetWithText(FilledButton, 'BEVESTIG CHECKOUT');
+
+      expect(tester.widget<FilledButton>(confirm).onPressed, isNotNull);
+
+      // Automatic selection must never commit the visit.
+      expect(game.currentPlayerState.throws.length, before);
+
+      await tester.tap(confirm);
+      await tester.pumpAndSettle();
+
+      await tester.runAsync(() async {
+        await Future<void>.delayed(const Duration(milliseconds: 250));
+      });
+
+      await tester.pumpAndSettle();
+
+      final state = game.playerStates.firstWhere(
+        (state) => state.player.id == playerId,
+      );
+
+      expect(state.throws.length, before + 1);
+      expect(state.throws.last.score, 170);
+      expect(state.throws.last.dartsUsed, 3);
+      expect(state.throws.last.actualCheckoutDarts, 1);
+    });
+
+    testWidgets('SMART-UI-05: 169 cannot be confirmed', (tester) async {
+      await tester.runAsync(() => prepareCheckout(169));
+
+      final before = game.currentPlayerState.throws.length;
+      final playerId = game.currentPlayerState.player.id;
+
+      await openSmartCheckout(tester, 169);
+
+      expect(find.byType(AlertDialog), findsNothing);
+
+      expect(
+        find.text('Geen geldige checkout mogelijk voor 169 punten'),
+        findsOneWidget,
+      );
+
+      expect(game.currentPlayerState.player.id, playerId);
+      expect(game.currentPlayerState.remaining, 169);
+      expect(game.currentPlayerState.throws.length, before);
+    });
+
     Future<void> openConfirmation(WidgetTester tester) async {
       usePhoneSurface(tester, size: const Size(480, 960));
       await tester.pumpWidget(
@@ -339,10 +598,14 @@ void main() {
       await tester.pump();
       await tester.tap(find.text('ACCEPT'));
       await tester.pumpAndSettle();
-      expect(find.text('CHECKOUT!'), findsOneWidget);
+      expect(find.text('CHECKOUT BEVESTIGEN'), findsOneWidget);
+      expect(find.byType(AlertDialog), findsOneWidget);
+
       await tester.tap(find.text('DART 2'));
       await tester.pumpAndSettle();
+
       expect(find.text('CHECKOUT BEVESTIGEN'), findsOneWidget);
+      expect(find.byType(AlertDialog), findsOneWidget);
     }
 
     testWidgets('ANNULEREN does not record a checkout or advance the leg', (
