@@ -38,6 +38,8 @@ class B74LiveTv {
   String? _session;
   int _sequence = 0;
   int? _last180ThrowId;
+  WebSocket? _singlesCelebrationSocket;
+  String? _singlesCelebrationState;
   bool get connected => _socket?.readyState == WebSocket.open;
 
   /// Attach the current X01 match without changing the paired TV socket.
@@ -52,6 +54,8 @@ class B74LiveTv {
     _provider = provider;
     provider.addListener(_publish);
     _last180ThrowId = null;
+    _singlesCelebrationSocket = null;
+    _singlesCelebrationState = null;
     _publish();
   }
 
@@ -66,6 +70,8 @@ class B74LiveTv {
   }) {
     _provider?.removeListener(_publish);
     _provider = null;
+    _singlesCelebrationSocket = null;
+    _singlesCelebrationState = null;
     final previous = _doublesSession;
     _doublesCelebrate180 =
         previous != null &&
@@ -323,8 +329,16 @@ class B74LiveTv {
       // These are slot-level visits: player for singles, combined for teams.
       // Busts count as zero points, but still consume darts.
       final visits = s.throws;
-      final firstNine = _firstNineAverage(visits);
-      final lastThree = visits.reversed
+      final legVisits = visits
+          .where((t) => t.leg == p.currentLeg && t.set == p.currentSet)
+          .toList();
+      final legDarts = legVisits.fold<int>(0, (sum, t) => sum + t.dartsUsed);
+      final legPoints = legVisits.fold<int>(
+        0,
+        (sum, t) => sum + (t.bust ? 0 : t.score),
+      );
+      final firstNine = _firstNineAverage(legVisits);
+      final lastThree = legVisits.reversed
           .take(3)
           .map((t) => t.bust ? 0 : t.score)
           .toList();
@@ -340,7 +354,7 @@ class B74LiveTv {
           legsWon: s.legsWon,
         ),
         'stats': {
-          'threeDartAverage': s.totalDarts == 0 ? null : s.average,
+          'threeDartAverage': legDarts == 0 ? null : (legPoints / legDarts) * 3,
           'firstNineAverage': firstNine,
           'lastThreeVisits': lastThree,
           'dartsThrown': s.totalDarts,
@@ -373,7 +387,31 @@ class B74LiveTv {
         if (celebrate) 'celebration': {'type': '180', 'trigger': true},
       },
     };
-    if (ws?.readyState == WebSocket.open) ws!.add(jsonEncode(snapshot));
+    if (ws?.readyState == WebSocket.open) {
+      final payload = Map<String, dynamic>.from(snapshot['payload'] as Map)
+        ..remove('celebration');
+      final state = jsonEncode({
+        'matchId': snapshot['matchId'],
+        'payload': payload,
+      });
+
+      // The TV polls its latest snapshot. Do not overwrite a new 180
+      // with an otherwise identical snapshot from a UI rebuild.
+      final preserveCelebration =
+          !celebrate &&
+          identical(_singlesCelebrationSocket, ws) &&
+          _singlesCelebrationState == state;
+
+      if (!preserveCelebration) {
+        ws!.add(jsonEncode(snapshot));
+        _singlesCelebrationSocket = celebrate ? ws : null;
+        _singlesCelebrationState = celebrate ? state : null;
+      }
+    } else {
+      _singlesCelebrationSocket = null;
+      _singlesCelebrationState = null;
+    }
+
     B74OnlineLive.instance.onTvSnapshot(snapshot);
   }
 
@@ -393,7 +431,7 @@ class B74LiveTv {
       playersPerTeam: s.playersPerTeam,
       checkIn: s.checkIn,
     );
-    // Reconstruct team visits chronologically (also after undo/correction).
+    // Replay the journal and collect current-leg visits after undo/correction.
     final decoded = s.events
         .map((e) => jsonDecode(e) as Map<String, dynamic>)
         .toList();
@@ -443,10 +481,12 @@ class B74LiveTv {
               : e['validCheckout'] == true && checkoutDarts is List
               ? checkoutDarts.length
               : 3;
-          teamVisits[turn.team].add((
-            score: e['bust'] == true ? 0 : e['score'] as int,
-            darts: darts,
-          ));
+          if (replay.leg == engine.leg) {
+            teamVisits[turn.team].add((
+              score: e['bust'] == true ? 0 : e['score'] as int,
+              darts: darts,
+            ));
+          }
           replay.completeVisit(
             score: e['score'] as int,
             bust: e['bust'] as bool,
@@ -463,14 +503,17 @@ class B74LiveTv {
     final teamNames = [_doublesHomeTeam ?? '', _doublesAwayTeam ?? ''];
     final sides = List.generate(2, (team) {
       final allScores = <int>[];
-      var points = 0;
+      final legPoints = teamVisits[team].fold<int>(
+        0,
+        (sum, v) => sum + v.score,
+      );
+      final legDarts = teamVisits[team].fold<int>(0, (sum, v) => sum + v.darts);
       var darts = 0;
       var hundreds = 0;
       var oneForties = 0;
       var oneEighties = 0;
       for (var player = 0; player < s.playersPerTeam; player++) {
         final ps = stats.player(team, player);
-        points += ps.points;
         darts += ps.dartsThrown;
         hundreds += ps.hundreds;
         oneForties += ps.oneForties;
@@ -486,7 +529,7 @@ class B74LiveTv {
         'remaining': engine.remaining[team],
         'legsWon': engine.legsWon[team],
         'stats': {
-          'threeDartAverage': darts == 0 ? null : points * 3.0 / darts,
+          'threeDartAverage': legDarts == 0 ? null : legPoints * 3.0 / legDarts,
           'firstNineAverage': _teamFirstNine(teamVisits[team]),
           'lastThreeVisits': teamVisits[team].reversed
               .take(3)
@@ -555,7 +598,7 @@ class B74LiveTv {
     return darts == 0 ? null : points * 3.0 / darts;
   }
 
-  /// The first nine *actual* darts of this slot, across the current match.
+  /// The first nine *actual* darts of this slot, in the current leg.
   /// A partially recorded visit contributes only its actual darts; where a
   /// visit straddles dart nine, individual hits are needed to split its score.
   /// Without them, return null rather than inventing a partial-visit score.
