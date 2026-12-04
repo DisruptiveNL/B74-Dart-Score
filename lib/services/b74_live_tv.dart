@@ -37,6 +37,7 @@ class B74LiveTv {
   String? _doublesAwayTeam;
   String? _session;
   int _sequence = 0;
+  bool _presentationsCleared = false;
   int? _last180ThrowId;
   WebSocket? _singlesCelebrationSocket;
   String? _singlesCelebrationState;
@@ -45,6 +46,7 @@ class B74LiveTv {
   /// Attach the current X01 match without changing the paired TV socket.
   /// The previous match listener is removed when switching matches.
   void attachGame(GameProvider provider) {
+    _presentationsCleared = false;
     _doublesSession = null;
     if (identical(_provider, provider)) {
       _publish();
@@ -68,6 +70,7 @@ class B74LiveTv {
     required List<String> homePlayers,
     required List<String> awayPlayers,
   }) {
+    _presentationsCleared = false;
     _provider?.removeListener(_publish);
     _provider = null;
     _singlesCelebrationSocket = null;
@@ -289,7 +292,80 @@ class B74LiveTv {
     await _secure.delete(key: _registrationKey);
   }
 
+  /// Clear only the external presentations, never the recorded match.
+  void clearPresentations() {
+    _provider?.removeListener(_publish);
+    _provider = null;
+    _doublesSession = null;
+    _doublesNamesHome = null;
+    _doublesNamesAway = null;
+    _doublesHomeTeam = null;
+    _doublesAwayTeam = null;
+    _doublesCelebrate180 = false;
+    _last180ThrowId = null;
+    _singlesCelebrationSocket = null;
+    _singlesCelebrationState = null;
+    _presentationsCleared = true;
+    _publish();
+  }
+
+  void refreshClearedPresentations() {
+    if (_presentationsCleared) {
+      _publish();
+    }
+  }
+
+  void _publishClearedPresentations() {
+    final snapshot = <String, dynamic>{
+      'protocol': 'b74.live.score',
+      'version': 1,
+      'type': 'score.snapshot',
+      'sessionId': _session ?? 'online-session',
+      'laneId': 'lane-1',
+      'matchId': 'presentation-waiting',
+      'sequence': ++_sequence,
+      'payload': {
+        'game': {'mode': 'SINGLES_501'},
+        'displayState': 'WAITING',
+        'sides': [
+          for (final id in ['home', 'away'])
+            {
+              'id': id,
+              'displayName': '',
+              'playerNames': <String>[],
+              'remaining': 0,
+              'legsWon': 0,
+              'stats': {
+                'threeDartAverage': null,
+                'firstNineAverage': null,
+                'lastThreeVisits': <int>[],
+                'dartsThrown': 0,
+                'highestVisit': null,
+                'oneEighties': 0,
+                'oneForties': 0,
+                'hundreds': 0,
+              },
+            },
+        ],
+        'activeSideId': null,
+        'activePlayerName': '',
+        'statusText': 'Wachten op een wedstrijd...',
+        'display': {'gameTitle': 'B74 LIVE'},
+      },
+    };
+
+    final ws = _socket;
+    if (ws?.readyState == WebSocket.open) {
+      ws!.add(jsonEncode(snapshot));
+    }
+    B74OnlineLive.instance.onTvSnapshot(snapshot);
+  }
+
   void _publish() {
+    if (_presentationsCleared) {
+      _publishClearedPresentations();
+      return;
+    }
     if (_doublesSession != null) {
       _publishDoubles();
       return;

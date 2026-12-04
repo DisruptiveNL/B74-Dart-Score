@@ -197,6 +197,7 @@ class _CompetitionMatchesScreenState extends State<CompetitionMatchesScreen> {
               }
               try {
                 await online.enable(activationCode: activationCode);
+                B74LiveTv.instance.refreshClearedPresentations();
               } catch (e) {
                 if (context.mounted) {
                   ScaffoldMessenger.of(context).showSnackBar(
@@ -206,6 +207,13 @@ class _CompetitionMatchesScreenState extends State<CompetitionMatchesScreen> {
               }
             }
             if (mounted) setState(() {});
+          },
+        ),
+        IconButton(
+          tooltip: 'Presentaties schonen',
+          icon: const Icon(Icons.cleaning_services_outlined),
+          onPressed: () {
+            B74LiveTv.instance.clearPresentations();
           },
         ),
         IconButton(

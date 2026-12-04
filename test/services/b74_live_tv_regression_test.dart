@@ -565,6 +565,107 @@ void main() {
       expect(payload['celebration'], isNull);
     });
 
+    for (final beer in [false, true]) {
+      final score = beer ? 1001 : 701;
+
+      test('$score manual clear, reconnect and resume', () async {
+        var session = await _seed(
+          'live-$score-clear',
+          beer: beer,
+          score: score,
+        );
+
+        await publish(session);
+
+        session = await visit(session, 180);
+        final before = await publish(session);
+
+        expect(before['displayState'], 'LIVE');
+        expect(before['celebration'], isNotNull);
+
+        final eventsBefore = List<String>.of(session.events);
+        final sidesBefore = jsonEncode(before['sides']);
+
+        Future<Map<String, dynamic>> waitForWaiting(int previousCount) async {
+          final deadline = DateTime.now().add(const Duration(seconds: 5));
+
+          while (receiver.messages.length <= previousCount) {
+            if (DateTime.now().isAfter(deadline)) {
+              throw StateError('Waiting snapshot not received');
+            }
+            await Future<void>.delayed(const Duration(milliseconds: 10));
+          }
+
+          final envelope =
+              jsonDecode(receiver.messages.last) as Map<String, dynamic>;
+
+          expect(envelope['protocol'], 'b74.live.score');
+          expect(envelope['version'], 1);
+          expect(envelope['type'], 'score.snapshot');
+
+          final payload = envelope['payload'] as Map<String, dynamic>;
+
+          expect(payload['displayState'], 'WAITING');
+          expect(payload['activeSideId'], isNull);
+          expect(payload['activePlayerName'], isEmpty);
+          expect(payload['celebration'], isNull);
+          expect((payload['game'] as Map)['bestOf'], isNull);
+
+          for (final side in payload['sides'] as List) {
+            expect(side['remaining'], 0);
+            expect(side['legsWon'], 0);
+            expect(side['displayName'], isEmpty);
+            expect(side['playerNames'], isEmpty);
+
+            final stats = side['stats'] as Map;
+            expect(stats['firstNineAverage'], isNull);
+            expect(stats['threeDartAverage'], isNull);
+            expect(stats['lastThreeVisits'], isEmpty);
+            expect(stats['dartsThrown'], 0);
+            expect(stats['oneEighties'], 0);
+          }
+
+          return payload;
+        }
+
+        final count = receiver.messages.length;
+
+        B74LiveTv.instance.clearPresentations();
+
+        await waitForWaiting(count);
+
+        expect(B74LiveTv.instance.connected, isTrue);
+        expect(receiver.sockets, hasLength(1));
+
+        final refreshCount = receiver.messages.length;
+
+        B74LiveTv.instance.refreshClearedPresentations();
+
+        await waitForWaiting(refreshCount);
+
+        await B74LiveTv.instance.disconnect();
+
+        receiver.messages.clear();
+
+        await HttpOverrides.runWithHttpOverrides(() async {
+          await B74LiveTv.instance.connect(receiver.qr());
+        }, _LoopbackHttpOverrides());
+
+        await waitForWaiting(0);
+
+        final restored = await B74DoublesSession.load(session.gameId);
+
+        expect(restored.events, eventsBefore);
+
+        final resumed = await publish(restored);
+
+        expect(resumed['displayState'], 'LIVE');
+        expect(jsonEncode(resumed['sides']), sidesBefore);
+        expect(resumed['celebration'], isNull);
+        expect(B74LiveTv.instance.connected, isTrue);
+      });
+    }
+
     test('1001 completed match retains final-leg statistics', () async {
       var session = await _seed('live-1001-final', beer: true, score: 1001);
 
@@ -878,6 +979,119 @@ void main() {
         firstNine: 140,
         lastThree: [0, 180, 180],
       );
+    });
+
+    test('501 manual clear, reconnect and resume', () async {
+      await provider.startGame(
+        Game(
+          startScore: 501,
+          legs: 2,
+          sets: 1,
+          checkoutMode: CheckoutMode.doubleOut,
+          createdAt: DateTime.now(),
+          startingOrder: StartingOrder.fixed,
+        ),
+        await insertPlayers(['Home', 'Away']),
+      );
+
+      B74LiveTv.instance.attachGame(provider);
+
+      await waitForSnapshot((p) => side(p, 0)['remaining'] == 501);
+
+      await darts([(20, 3), (20, 3), (20, 3)]);
+
+      await waitForSnapshot(
+        (p) => (p['celebration'] as Map?)?['trigger'] == true,
+      );
+
+      await darts([(20, 1), (20, 1), (20, 1)]);
+
+      await waitForSnapshot((p) => side(p, 1)['remaining'] == 441);
+
+      final before = payload();
+      final sidesBefore = jsonEncode(before['sides']);
+      final gameIdBefore = provider.game!.id;
+      final legBefore = provider.currentLeg;
+      final throwsBefore = provider.allThrows().map((t) => t.id).toList();
+
+      expect(side(before, 0)['remaining'], 321);
+      expect(side(before, 1)['remaining'], 441);
+      expect(before['displayState'], 'LIVE');
+
+      void expectCleared() {
+        final p = payload();
+
+        expect(p['displayState'], 'WAITING');
+        expect(p['activeSideId'], isNull);
+        expect(p['activePlayerName'], isEmpty);
+        expect(p['celebration'], isNull);
+        expect((p['game'] as Map)['bestOf'], isNull);
+        expect(p['sides'], hasLength(2));
+
+        for (final index in [0, 1]) {
+          final s = side(p, index);
+
+          expect(s['remaining'], 0);
+          expect(s['legsWon'], 0);
+          expect(s['displayName'], isEmpty);
+          expect(s['playerNames'], isEmpty);
+
+          expectStats(index, average: null, firstNine: null, lastThree: []);
+
+          expect(stats(p, index)['dartsThrown'], 0);
+          expect(stats(p, index)['oneEighties'], 0);
+        }
+      }
+
+      B74LiveTv.instance.clearPresentations();
+
+      await waitForSnapshot((p) => p['displayState'] == 'WAITING');
+
+      expectCleared();
+
+      expect(B74LiveTv.instance.connected, isTrue);
+      expect(receiver.sockets, hasLength(1));
+
+      expect(provider.game!.id, gameIdBefore);
+      expect(provider.currentLeg, legBefore);
+      expect(provider.allThrows().map((t) => t.id).toList(), throwsBefore);
+
+      await B74LiveTv.instance.disconnect();
+
+      receiver.messages.clear();
+
+      await HttpOverrides.runWithHttpOverrides(() async {
+        await B74LiveTv.instance.connect(receiver.qr());
+      }, _LoopbackHttpOverrides());
+
+      await waitForSnapshot((p) => p['displayState'] == 'WAITING');
+
+      expectCleared();
+
+      B74LiveTv.instance.attachGame(provider);
+
+      await waitForSnapshot((p) => p['displayState'] == 'LIVE');
+
+      expect(jsonEncode(payload()['sides']), sidesBefore);
+      expect(payload()['celebration'], isNull);
+
+      expect(provider.game!.id, gameIdBefore);
+      expect(provider.currentLeg, legBefore);
+      expect(provider.allThrows().map((t) => t.id).toList(), throwsBefore);
+
+      // Verify that scoring and new celebrations work after resuming.
+      await darts([(20, 3), (20, 3), (20, 3)]);
+
+      await waitForSnapshot(
+        (p) =>
+            side(p, 0)['remaining'] == 141 &&
+            (p['celebration'] as Map?)?['trigger'] == true,
+      );
+
+      expect(stats(payload(), 0)['oneEighties'], 2);
+      expectStats(0, average: 180, firstNine: 180, lastThree: [180, 180]);
+
+      expect(B74LiveTv.instance.connected, isTrue);
     });
 
     test('501 celebration survives identical UI publication', () async {
